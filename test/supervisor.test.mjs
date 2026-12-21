@@ -209,3 +209,41 @@ test("supervisor honors persisted rate-limit cooldown after restart and clamps t
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("supervisor passes infinite deadlineMs during single-pass runs so inter-agent pacing still fires", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pw-sup-single-"));
+  try {
+    let singleDeadline = null;
+    await runSupervisedCycles({
+      repo: "octo/single",
+      hours: 0,
+      maxPasses: 1,
+      statePath: join(dir, "single-state.json"),
+      journal: createRunJournal({ path: join(dir, "single.jsonl"), runId: "single-run" }),
+      runCycle: async ({ deadlineMs }) => {
+        singleDeadline = deadlineMs;
+        return { checked: [], counts: { mined: 0 } };
+      },
+    });
+    assert.equal(singleDeadline, Infinity);
+
+    // Timed runs must still retain their finite deadline.
+    const fixedStart = Date.parse("2026-12-21T18:00:00.000Z");
+    let timedDeadline = null;
+    await runSupervisedCycles({
+      repo: "octo/timed",
+      hours: 2,
+      maxPasses: 1,
+      nowFn: () => fixedStart,
+      statePath: join(dir, "timed-state.json"),
+      journal: createRunJournal({ path: join(dir, "timed.jsonl"), runId: "timed-run" }),
+      runCycle: async ({ deadlineMs }) => {
+        timedDeadline = deadlineMs;
+        return { checked: [], counts: { mined: 0 } };
+      },
+    });
+    assert.equal(timedDeadline, fixedStart + 2 * 3_600_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

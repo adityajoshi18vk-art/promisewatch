@@ -4,8 +4,10 @@ import {
   buildRecommendedActions,
   classifyHealth,
   escapeMarkdown,
+  formatDeterministicDeltaSummary,
   morningReport,
 } from "../src/report.mjs";
+import { computeCycleDelta } from "../src/agents.mjs";
 import { tools } from "../src/omega-workflow.mjs";
 
 const NOW = "2026-12-21T12:00:00.000Z";
@@ -134,4 +136,80 @@ test("18-19. Omega morning_report tool shares identical structure and renders fi
   assert.match(omegaOut.report, /## Proposed Fixes \(1\)/);
   assert.match(omegaOut.report, /\| AWAITING REVIEW \(proposed fixes\) \| 1 \|/);
   assert.match(omegaOut.report, /## Recommended Actions/);
+});
+
+test("20-21. deterministic cycle delta overrides contradicting model prose for new and zero-change cycles", async () => {
+  // Baseline cycle with 1 newly discovered promise (mirrors paced-live-20261221T183911Z PR #6 case).
+  const pr6 = {
+    id: "pr-6:0f26c7defb94",
+    kind: "delivery",
+    status: "pending",
+    text: "This PR does not claim six-hour readiness.",
+    sourceUrl: "https://github.com/BeastAyyG/promisewatch/pull/6",
+    confidence: 0.1,
+    evidence: [],
+  };
+  const baselineDelta = computeCycleDelta(null, [pr6]);
+  assert.equal(baselineDelta.hasPrevious, false);
+  assert.equal(baselineDelta.newlyDiscovered.length, 1);
+
+  const baselineReport = morningReport([pr6], {
+    runId: "pw-test-1",
+    repo: "BeastAyyG/promisewatch",
+    now: NOW,
+    delta: baselineDelta,
+    modelMode: "live",
+    modelId: "openai/gpt-oss-20b",
+    agentSummary: {
+      summary: "No changes were detected compared to the previous monitoring cycle.",
+      changesSinceLastCycle: "No changes were detected compared to the previous monitoring cycle.",
+      newlyDiscovered: ["Model freeform text"],
+      completed: ["Hallucinated completion"],
+      concerning: [],
+      uncertainties: ["Confidence score is 0.1."],
+    },
+  });
+  assert.match(baselineReport, /Changes since last cycle: Initial baseline cycle; 1 newly discovered promise\(s\) \(no previous cycle for comparison\)\./);
+  assert.equal(baselineReport.includes("No changes were detected"), false);
+  assert.match(baselineReport, /### Newly Discovered\n- This PR does not claim six-hour readiness\./);
+  assert.equal(baselineReport.includes("Hallucinated completion"), false);
+  assert.match(baselineReport, /### Uncertainties\n- Confidence score is 0\.1\./);
+
+  // Zero-change cycle must suppress contradicting model discovery/completion bullets.
+  const zeroDelta = computeCycleDelta({ [pr6.id]: "pending" }, [pr6]);
+  assert.equal(zeroDelta.hasPrevious, true);
+  assert.equal(zeroDelta.newlyDiscovered.length, 0);
+  assert.equal(zeroDelta.unchangedCount, 1);
+  assert.equal(formatDeterministicDeltaSummary(zeroDelta), "No changes detected since last cycle (1 unchanged).");
+
+  const zeroReport = morningReport([pr6], {
+    runId: "pw-test-2",
+    repo: "BeastAyyG/promisewatch",
+    now: NOW,
+    delta: zeroDelta,
+    modelMode: "live",
+    modelId: "openai/gpt-oss-20b",
+    agentSummary: {
+      summary: "Monitoring cycle finished cleanly.",
+      changesSinceLastCycle: "2 newly discovered promises.",
+      newlyDiscovered: ["Ghost promise"],
+      completed: ["Ghost completion"],
+      concerning: [],
+      uncertainties: [],
+    },
+  });
+  assert.match(zeroReport, /Changes since last cycle: No changes detected since last cycle \(1 unchanged\)\./);
+  assert.equal(zeroReport.includes("2 newly discovered promises."), false);
+  assert.equal(zeroReport.includes("Ghost promise"), false);
+  assert.equal(zeroReport.includes("Ghost completion"), false);
+  assert.match(zeroReport, /## Changes Since Last Cycle\n- Newly discovered: 0\n- Newly completed: 0\n- Newly overdue\/broken: 0\n- Unchanged: 1/);
+
+  // Omega morning_report tool must always emit a deterministic baseline delta even without previousSnapshot.
+  const omegaBaseline = await tools.morning_report({
+    ok: true,
+    content: { repo: "octo/demo", runId: "r-baseline", checked: [pr6], fixes: [], failures: [] },
+  });
+  assert.ok(omegaBaseline.delta);
+  assert.equal(omegaBaseline.delta.hasPrevious, false);
+  assert.equal(omegaBaseline.delta.newlyDiscovered.length, 1);
 });

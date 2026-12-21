@@ -289,7 +289,7 @@ export const tools = {
     const checked = dedupePromisesById(input.checked ?? []);
     const fixes = dedupeFixes(input.fixes ?? []);
     const runId = input.runId ?? input.workflowRunId ?? "demo";
-    const delta = input.previousSnapshot ? computeCycleDelta(input.previousSnapshot, checked) : null;
+    const delta = computeCycleDelta(input.previousSnapshot ?? null, checked);
     const report = morningReport(checked, {
       runId,
       repo: input.repo ?? "demo",
@@ -964,7 +964,7 @@ export async function runOmegaPass({
   const failures = [...(reportStep.failures ?? [])];
   let agentSummary = null;
   let report = reportStep.report ?? null;
-  let delta = reportStep.delta ?? (previousSnapshot ? computeCycleDelta(previousSnapshot, checked) : null);
+  let delta = reportStep.delta ?? computeCycleDelta(previousSnapshot, checked);
 
   // In live mode, validate real model-backed agent outputs against schemas & repo evidence.
   if (resolvedModel.isLive) {
@@ -1004,7 +1004,7 @@ export async function runOmegaPass({
       agentWarnings.push(`reporter_agent: ${reporterValidation.error}`);
     }
 
-    delta = previousSnapshot ? computeCycleDelta(previousSnapshot, checked) : null;
+    delta = computeCycleDelta(previousSnapshot, checked);
     report = morningReport(checked, {
       runId: reportedRunId,
       repo: repo ?? "demo",

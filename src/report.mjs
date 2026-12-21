@@ -202,22 +202,68 @@ export function buildRecommendedActions(counts, fixesCount, failuresCount) {
   return actions;
 }
 
-function renderAgentSummary(agentSummary) {
+export function formatDeterministicDeltaSummary(delta) {
+  if (!delta || typeof delta !== "object") return null;
+  const discovered = Array.isArray(delta.newlyDiscovered) ? delta.newlyDiscovered.length : 0;
+  const completed = Array.isArray(delta.completed) ? delta.completed.length : 0;
+  const regressed = Array.isArray(delta.regressed) ? delta.regressed.length : 0;
+  const unchanged = Number.isFinite(delta.unchangedCount) ? delta.unchangedCount : 0;
+
+  if (!delta.hasPrevious) {
+    if (discovered === 0) return "Initial baseline cycle; no promises discovered.";
+    return `Initial baseline cycle; ${discovered} newly discovered promise(s) (no previous cycle for comparison).`;
+  }
+  if (discovered === 0 && completed === 0 && regressed === 0) {
+    return `No changes detected since last cycle (${unchanged} unchanged).`;
+  }
+  const parts = [];
+  if (discovered > 0) parts.push(`${discovered} newly discovered`);
+  if (completed > 0) parts.push(`${completed} newly completed`);
+  if (regressed > 0) parts.push(`${regressed} newly overdue/broken`);
+  if (unchanged > 0) parts.push(`${unchanged} unchanged`);
+  return `${parts.join(", ")}.`;
+}
+
+function formatDeltaBullet(item) {
+  if (typeof item === "string") return escapeMarkdown(item, 220);
+  if (!item || typeof item !== "object") return null;
+  const text = item.text ?? item.id ?? "";
+  return text ? escapeMarkdown(text, 220) : null;
+}
+
+const CONTRADICTORY_NO_CHANGES_RE = /\bno changes?(?: were| was)? detected\b/i;
+
+function renderAgentSummary(agentSummary, delta = null) {
   if (!agentSummary || typeof agentSummary !== "object" || !agentSummary.summary) return [];
+  const hasDelta = Boolean(delta && typeof delta === "object");
+  const deterministicDeltaLine = hasDelta ? formatDeterministicDeltaSummary(delta) : null;
+  const deltaHasChanges = hasDelta && (
+    (Array.isArray(delta.newlyDiscovered) && delta.newlyDiscovered.length > 0)
+    || (Array.isArray(delta.completed) && delta.completed.length > 0)
+    || (Array.isArray(delta.regressed) && delta.regressed.length > 0)
+  );
+  const summaryText = deltaHasChanges && CONTRADICTORY_NO_CHANGES_RE.test(agentSummary.summary)
+    ? deterministicDeltaLine
+    : escapeMarkdown(agentSummary.summary, 400);
+
   const lines = [
     `## Agent Summary (Model-Assisted)`,
-    `${escapeMarkdown(agentSummary.summary, 400)}`,
+    summaryText,
   ];
-  if (agentSummary.changesSinceLastCycle) {
-    lines.push(``, `Changes since last cycle: ${escapeMarkdown(agentSummary.changesSinceLastCycle, 300)}`);
+  const changesLine = deterministicDeltaLine
+    ?? (agentSummary.changesSinceLastCycle ? escapeMarkdown(agentSummary.changesSinceLastCycle, 300) : null);
+  if (changesLine) {
+    lines.push(``, `Changes since last cycle: ${changesLine}`);
   }
   const addBullets = (heading, items) => {
     if (!Array.isArray(items) || items.length === 0) return;
+    const formatted = items.map(formatDeltaBullet).filter(Boolean);
+    if (formatted.length === 0) return;
     lines.push(``, `### ${heading}`);
-    for (const item of items) lines.push(`- ${escapeMarkdown(item, 220)}`);
+    for (const item of formatted) lines.push(`- ${item}`);
   };
-  addBullets("Newly Discovered", agentSummary.newlyDiscovered);
-  addBullets("Completed", agentSummary.completed);
+  addBullets("Newly Discovered", hasDelta ? delta.newlyDiscovered : agentSummary.newlyDiscovered);
+  addBullets("Completed", hasDelta ? delta.completed : agentSummary.completed);
   addBullets("Concerning", agentSummary.concerning);
   addBullets("Uncertainties", agentSummary.uncertainties);
   lines.push(``);
@@ -303,7 +349,7 @@ export function morningReport(promises, meta = {}) {
     `## Overall Promise Health`,
     `Status: **${health.status}** — ${health.rule}`,
     ``,
-    ...renderAgentSummary(meta.agentSummary),
+    ...renderAgentSummary(meta.agentSummary, meta.delta),
     ...renderDeltaSection(meta.delta),
     ...renderSonarSection(meta.sonarStatus),
     renderSection("Kept", groups.kept, { label: "KEPT", nowIso: finished }),

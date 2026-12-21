@@ -99,7 +99,7 @@ export async function runSupervisedCycles({
   const effectiveRunId = existing?.runId ?? runId ?? `pw-${randomUUID().slice(0, 8)}`;
   const startMs = nowFn();
   const intervalMs = Math.max(10, Math.round(intervalMin * 60_000));
-  const deadlineMs = hours > 0 ? startMs + hours * 3_600_000 : startMs;
+  const deadlineMs = hours > 0 ? startMs + hours * 3_600_000 : Infinity;
 
   const state = existing ?? {
     version: SUPERVISOR_STATE_VERSION,
